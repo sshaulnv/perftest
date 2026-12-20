@@ -2465,7 +2465,13 @@ static int register_memory_region(struct pingpong_context *ctx,
 		fprintf(stderr, "Couldn't allocate MR with error=%d\n", errno);
 
 		if (dmabuf_fd && errno == EOPNOTSUPP) {
-			fprintf(stderr, "OFED stack does not support DMA-BUF\n");
+			/* EOPNOTSUPP here is the kernel RDMA driver declining the
+			 * dma_buf, not a userspace limitation: the device has no
+			 * .reg_user_mr_dmabuf, or it has one that rejected this
+			 * importer/exporter pair. */
+			fprintf(stderr,
+				"This RDMA device's kernel driver does not support "
+				"dma_buf memory regions\n");
 			close(dmabuf_fd);
 		}
 
@@ -8334,6 +8340,8 @@ int data_validation_stop_and_report(struct pingpong_context *ctx,
 		return FAILURE;
 	}
 
+	/* A mismatched chunk can report zero validated bytes. Report the
+	 * mismatch before checking for a run that made no validation progress. */
 	if (result.errors_found > 0) {
 		const struct validation_error_info *e = &result.error;
 		char origin[128];
@@ -8372,15 +8380,28 @@ int data_validation_stop_and_report(struct pingpong_context *ctx,
 		return FAILURE;
 	}
 
-	if (result.chunks_validated == 0) {
-		fprintf(stderr, "VALIDATION: WARNING%s%s%s - no data validated\n",
-			role ? " (" : "", role ? role : "", role ? ")" : "");
+	if (result.chunks_validated == 0 || result.bytes_validated == 0) {
+		fprintf(stderr, "VALIDATION: WARNING%s%s%s - no data validated"
+			" (%lu chunks, %lu bytes)\n",
+			role ? " (" : "", role ? role : "", role ? ")" : "",
+			(unsigned long)result.chunks_validated,
+			(unsigned long)result.bytes_validated);
 		return FAILURE;
 	}
 
+	/*
+	 * Unreachable for the backends in tree, which derive passed from the
+	 * two conditions above. Kept so a backend that fails for a reason it
+	 * has not expressed as an error count still reports rather than
+	 * silently passing -- and says so, instead of printing a zeroed error
+	 * record that would read as corruption at offset 0.
+	 */
 	if (!result.passed) {
-		fprintf(stderr, "VALIDATION: FAILED%s%s%s\n",
-			role ? " (" : "", role ? role : "", role ? ")" : "");
+		fprintf(stderr, "VALIDATION: FAILED%s%s%s - backend reported "
+			"failure with no error recorded (%lu chunks, %lu bytes)\n",
+			role ? " (" : "", role ? role : "", role ? ")" : "",
+			(unsigned long)result.chunks_validated,
+			(unsigned long)result.bytes_validated);
 		return FAILURE;
 	}
 

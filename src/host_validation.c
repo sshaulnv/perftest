@@ -1015,17 +1015,20 @@ static const char *dv_lock_dir(void)
 static int dv_claim_cpu(const char *dir, int cpu)
 {
 	char path[512];
+	struct stat st;
 	int fd;
 
 	snprintf(path, sizeof(path), "%s/%s%d.0", dir, DV_LOCK_PREFIX, cpu);
 
-	fd = open(path, O_RDONLY | O_CREAT | O_CLOEXEC, 0666);
+	fd = open(path, O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0666);
 	if (fd < 0)
 		return -1;
 
-	/* flock() only needs an open descriptor, so let every user reach the
-	 * file even if our umask cleared the group and other bits. */
-	(void)fchmod(fd, 0666);
+	/* Let other runs reach the lock file if our umask cleared bits, but
+	 * only change the permissions on a regular file we own. */
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+	    st.st_nlink == 1 && st.st_uid == geteuid())
+		(void)fchmod(fd, 0666);
 
 	if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
 		close(fd);

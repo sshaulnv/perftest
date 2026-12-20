@@ -122,6 +122,9 @@ struct validation_wire_caps {
 	uint32_t reserved2;      /* must be zero */
 };
 
+typedef char validation_wire_caps_size_check[
+	sizeof(struct validation_wire_caps) == VALIDATION_WIRE_BYTES ? 1 : -1];
+
 VALIDATION_INLINE void validation_wire_put32(uint8_t *p, uint32_t v)
 {
 	p[0] = (uint8_t)(v >> 24);
@@ -311,9 +314,10 @@ typedef char validation_laps_must_be_a_power_of_two[
  * window and is scanned message by message.
  *
  * Dense is used when it fits DENSE_SOURCE_BYTES.  Beyond that the compact
- * layout is used, and a geometry needing more than MAX_SOURCE_BYTES even
- * compactly is rejected: a blind spot in misplacement detection is not an
- * acceptable way to save memory.
+ * layout is used, and a geometry whose window-offset overhead exceeds
+ * MAX_SOURCE_BYTES (beyond the single message length) even compactly is
+ * rejected: a blind spot in misplacement detection is not an acceptable way
+ * to save memory.
  */
 #define VALIDATION_DENSE_SOURCE_BYTES (64ULL * 1024 * 1024)
 #define VALIDATION_MAX_SOURCE_BYTES  (512ULL * 1024 * 1024)
@@ -1344,8 +1348,8 @@ validation_window_geometry_init(struct validation_geometry *g,
 {
 	int want_dense;
 
-	if (!g || msg_bytes == 0 || ops_per_chunk == 0 ||
-	    chunks_per_qp == 0 || num_qps == 0)
+	if (!g || msg_bytes == 0 || msg_bytes > (uint64_t)UINT32_MAX * 4 ||
+	    ops_per_chunk == 0 || chunks_per_qp == 0 || num_qps == 0)
 		return -1;
 
 	memset(g, 0, sizeof(*g));
@@ -1401,7 +1405,7 @@ validation_window_geometry_init(struct validation_geometry *g,
 	if (!want_dense && validation_plan_source(g, 0) != 0)
 		return -1;
 
-	if (g->source_bytes > VALIDATION_MAX_SOURCE_BYTES)
+	if (g->source_bytes - g->slot_stride > VALIDATION_MAX_SOURCE_BYTES)
 		return -1;
 
 	g->dense = (want_dense && g->src_slot_step == g->msg_words) ? 1u : 0u;

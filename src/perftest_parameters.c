@@ -488,7 +488,7 @@ static void usage(const char *argv0, VerbType verb, TestType tst, int connection
 
 	if (tst == BW) {
 		printf("  -N, --noPeak");
-		printf(" Cancel peak-bw calculation (default with peak up to iters=20000)\n");
+		printf(" Cancel peak-bw calculation (default with peak up to 10000000 messages in total)\n");
 	}
 
 	if (verb == READ || verb == ATOMIC) {
@@ -827,6 +827,9 @@ static void usage(const char *argv0, VerbType verb, TestType tst, int connection
 			printf("      --use_rocm=<rocm device id>");
 			printf(" Use selected ROCm device for GPUDirect RDMA testing\n");
 
+			printf("      --use_rocm_bus_id=<rocm full BUS id>");
+			printf(" Use ROCm specific device, based on its full PCIe address (domain:bus:device.function), for GPUDirect RDMA testing\n");
+
 			if (rocm_memory_dmabuf_supported()) {
 				printf("      --use_rocm_dmabuf");
 				printf(" Use ROCm DMA-BUF for GPUDirect RDMA testing\n");
@@ -1144,6 +1147,7 @@ static void init_perftest_params(struct perftest_parameters *user_param)
 	user_param->use_data_direct	= 0;
 	user_param->cuda_mem_type       = CUDA_MEM_AUTO;
 	user_param->rocm_device_id	= 0;
+	user_param->rocm_device_bus_id	= NULL;
 	user_param->neuron_core_id	= 0;
 	user_param->mlu_device_id	= 0;
 	user_param->use_mlu_dmabuf	= 0;
@@ -1569,7 +1573,7 @@ static void force_dependecies(struct perftest_parameters *user_param)
 	}
 
 	if (validation_is_async(user_param->data_validation)) {
-		/* Require CUDA or HOST memory */
+		/* Only Host and CUDA currently implement the WINDOW protocol. */
 		if (user_param->memory_type != MEMORY_CUDA &&
 		    user_param->memory_type != MEMORY_HOST) {
 			printf(RESULT_LINE);
@@ -2548,7 +2552,8 @@ static void force_dependecies(struct perftest_parameters *user_param)
 		}
 	}
 
-	if (user_param->test_type == ITERATIONS && user_param->iters > 20000 && user_param->noPeak == OFF && user_param->tst == BW) {
+	if (user_param->test_type == ITERATIONS && user_param->iters * user_param->num_of_qps > 10000000 &&
+	    user_param->noPeak == OFF && user_param->tst == BW) {
 		printf(" WARNING: BW peak won't be measured in this run.\n");
 		user_param->noPeak = ON;
 	}
@@ -2939,10 +2944,12 @@ enum ctx_device ib_dev_name(struct ibv_context *context)
 			case 5872  : dev_fname = NETXTREME; break;
 			case 5873  : dev_fname = NETXTREME; break;
 			case 5968  : dev_fname = NETXTREME; break;
-			case 5984 : dev_fname = NETXTREME; break;
+			case 5984  : dev_fname = NETXTREME; break;
 			case 6008  : dev_fname = NETXTREME; break;
 			case 6014  : dev_fname = NETXTREME; break;
-			case 6169 : dev_fname = NETXTREME; break;
+			case 6016  : dev_fname = NETXTREME; break;
+			case 6169  : dev_fname = NETXTREME; break;
+			case 6185  : dev_fname = NETXTREME; break;
 			case 55296 : dev_fname = NETXTREME; break;
 			case 55298 : dev_fname = NETXTREME; break;
 			case 55300 : dev_fname = NETXTREME; break;
@@ -3297,6 +3304,7 @@ int parser(struct perftest_parameters *user_param,char *argv[], int argc)
 	static int use_musa_dmabuf_flag = 0;
 	static int use_musa_pcie_mapping_flag = 0;
 	static int use_rocm_flag = 0;
+	static int use_rocm_bus_id_flag = 0;
 	static int use_rocm_dmabuf_flag = 0;
 	static int use_neuron_flag = 0;
 	static int use_neuron_dmabuf_flag = 0;
@@ -3510,6 +3518,7 @@ int parser(struct perftest_parameters *user_param,char *argv[], int argc)
 			{ .name = "use_musa_dmabuf",	.has_arg = 0, .flag = &use_musa_dmabuf_flag, .val = 1},
 			{ .name = "use_musa_pcie_mapping", .has_arg = 0, .flag = &use_musa_pcie_mapping_flag, .val = 1},
 			{ .name = "use_rocm",		.has_arg = 1, .flag = &use_rocm_flag, .val = 1},
+			{ .name = "use_rocm_bus_id",	.has_arg = 1, .flag = &use_rocm_bus_id_flag, .val = 1},
 			{ .name = "use_rocm_dmabuf",	.has_arg = 0, .flag = &use_rocm_dmabuf_flag, .val = 1},
 			{ .name = "use_neuron",		.has_arg = 1, .flag = &use_neuron_flag, .val = 1},
 			{ .name = "use_neuron_dmabuf",	.has_arg = 0, .flag = &use_neuron_dmabuf_flag, .val = 1},
@@ -3981,7 +3990,7 @@ int parser(struct perftest_parameters *user_param,char *argv[], int argc)
 				    (use_supa_dmabuf_flag && !supa_memory_dmabuf_supported()) ||
 				    ((use_musa_flag || use_musa_bus_id_flag) && !musa_memory_supported()) ||
 				    (use_musa_dmabuf_flag && !musa_memory_dmabuf_supported()) ||
-				    (use_rocm_flag && !rocm_memory_supported()) ||
+				    ((use_rocm_flag || use_rocm_bus_id_flag) && !rocm_memory_supported()) ||
 				    (use_rocm_dmabuf_flag && !rocm_memory_dmabuf_supported()) ||
 				    (use_neuron_flag && !neuron_memory_supported()) ||
 				    (use_neuron_dmabuf_flag && !neuron_memory_dmabuf_supported()) ||
@@ -4002,7 +4011,7 @@ int parser(struct perftest_parameters *user_param,char *argv[], int argc)
 				if (user_param->memory_type != MEMORY_HOST &&
 				    (mmap_file_flag || use_mlu_flag || use_neuron_flag || use_hl_flag ||
 						use_ib_dm_dmabuf_flag || use_system_dmabuf_flag ||
-					 (use_rocm_flag && user_param->memory_type != MEMORY_ROCM) ||
+					 ((use_rocm_flag || use_rocm_bus_id_flag) && user_param->memory_type != MEMORY_ROCM) ||
 					 ((use_musa_flag || use_musa_bus_id_flag) && user_param->memory_type != MEMORY_MUSA) ||
 				     ((use_supa_flag || use_supa_bus_id_flag) && user_param->memory_type != MEMORY_SUPA) ||
 				     ((use_cuda_flag || use_cuda_bus_id_flag) && user_param->memory_type != MEMORY_CUDA))) {
@@ -4098,6 +4107,13 @@ int parser(struct perftest_parameters *user_param,char *argv[], int argc)
 					user_param->memory_type = MEMORY_ROCM;
 					user_param->memory_create = rocm_memory_create;
 					use_rocm_flag = 0;
+				}
+				if (use_rocm_bus_id_flag) {
+					user_param->rocm_device_bus_id = strdup(optarg);
+					printf("Got PCIe address of: %s\n", user_param->rocm_device_bus_id);
+					user_param->memory_type = MEMORY_ROCM;
+					user_param->memory_create = rocm_memory_create;
+					use_rocm_bus_id_flag = 0;
 				}
 				if (use_rocm_dmabuf_flag) {
 					user_param->use_rocm_dmabuf = 1;
@@ -5082,6 +5098,49 @@ static float calc_cpu_util (struct perftest_parameters *user_param)
 		return 0;
 }
 
+/*
+ * Smallest (tcompleted[j] - tposted[i]) / (j - i + 1) over posted i <= j and
+ * signalled j: a minimum-density segment problem, solved by binary search on
+ * the answer t. A pair gives at most t iff
+ * tcompleted[j] + (t + 1) * (n - j - 1) < tposted[i] + (t + 1) * (n - i),
+ * so each step keeps a running max of the right side. Posts stamped after
+ * tcompleted[j] are skipped, as their unsigned difference wraps around. Both
+ * arrays are stamped in index order, so the posts left form a prefix that
+ * only grows with j; a slot never stamped stays 0 and has no posts.
+ */
+static cycles_t find_opt_delta(struct perftest_parameters *user_param, int n, cycles_t delta)
+{
+	cycles_t *tcompleted = user_param->tcompleted;
+	cycles_t *tposted = user_param->tposted;
+	int post_list = user_param->post_list;
+	int cq_mod = user_param->cq_mod;
+	cycles_t lo = 0, l, best;
+	int i, j, k, nj;
+
+	/* Signalled j are every cq_mod-th one and the last one, n - 1. */
+	nj = (n - 1) / cq_mod + 1;
+	/* Pair (0, n - 1) bounds t, so (t + 1) * n cannot overflow. */
+	delta = MIN(delta, (tcompleted[n - 1] - tposted[0]) / n);
+
+	while (lo < delta) {
+		l = lo + (delta - lo) / 2 + 1;
+		best = 0;
+		i = 0;
+		for (k = 0; k < nj; k++) {
+			j = MIN(k * cq_mod + cq_mod - 1, n - 1);
+			for (; i <= j && tposted[i] <= tcompleted[j]; i += post_list)
+				best = MAX(best, tposted[i] + l * (n - i));
+			if (tcompleted[j] >= tposted[0] && best > tcompleted[j] + l * (n - j - 1))
+				break;
+		}
+		if (k < nj)
+			delta = l - 1;
+		else
+			lo = l;
+	}
+	return delta;
+}
+
 /******************************************************************************
  *
  ******************************************************************************/
@@ -5113,27 +5172,9 @@ void print_report_bw (struct perftest_parameters *user_param, struct bw_report_d
 	if((user_param->connection_type == DC ||user_param->use_xrc) && user_param->duplex)
 		num_of_qps /= 2;
 
-	if (user_param->noPeak == OFF) {
-		int i, j;
-		cycles_t t;
-		/* Find the peak bandwidth unless asked not to in command line */
-		for (i = 0; i < num_of_calculated_iters * num_of_qps; i += user_param->post_list) {
-			for (j = ROUND_UP(i + 1, user_param->cq_mod) - 1; j < num_of_calculated_iters * num_of_qps;
-					j += user_param->cq_mod) {
-				t = (user_param->tcompleted[j] - user_param->tposted[i]) / (j - i + 1);
-				if (t < opt_delta)
-					opt_delta  = t;
-			}
-
-			/* Handle case where CQE was explicitly signaled on last iteration. */
-			if ((num_of_calculated_iters * num_of_qps) % user_param->cq_mod) {
-				j = num_of_calculated_iters * num_of_qps - 1;
-				t = (user_param->tcompleted[j] - user_param->tposted[i]) / (j - i + 1);
-				if (t < opt_delta)
-					opt_delta  = t;
-			}
-		}
-	}
+	/* Find the peak bandwidth unless asked not to in command line */
+	if (user_param->noPeak == OFF)
+		opt_delta = find_opt_delta(user_param, num_of_calculated_iters * num_of_qps, opt_delta);
 
 	cycles_to_units = get_cpu_mhz(user_param->cpu_freq_f) * 1000000;
 	if ((cycles_to_units == 0 && !user_param->cpu_freq_f)) {

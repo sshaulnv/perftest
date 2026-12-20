@@ -172,7 +172,7 @@ many different options and modes.
  Number of exchanges (at least 5, default for write 5000 else 1000 ).
 .TP
 .B -N, --noPeak
- Cancel peak-bw calculation (default with peak up to iters=20000).
+ Cancel peak-bw calculation (default with peak up to 10000000 messages in total).
  Relevant only for bandwidth.
 .TP
 .B -o, --outs=<num>
@@ -440,6 +440,11 @@ many different options and modes.
 .TP
 .B --use_rocm=<rocm device id>
  Use selected ROCm device for GPUDirect RDMA testing.
+ Not relevant for raw_ethernet_fs_rate.
+ System support required.
+.TP
+.B --use_rocm_bus_id=<rocm full BUS id>
+ Use ROCm specific device, based on its full PCIe address (domain:bus:device.function), for GPUDirect RDMA testing.
  Not relevant for raw_ethernet_fs_rate.
  System support required.
 .TP
