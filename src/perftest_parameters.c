@@ -1573,11 +1573,12 @@ static void force_dependecies(struct perftest_parameters *user_param)
 	}
 
 	if (validation_is_async(user_param->data_validation)) {
-		/* Only Host and CUDA currently implement the WINDOW protocol. */
+		/* Host, CUDA and ROCm implement the WINDOW protocol. */
 		if (user_param->memory_type != MEMORY_CUDA &&
+		    user_param->memory_type != MEMORY_ROCM &&
 		    user_param->memory_type != MEMORY_HOST) {
 			printf(RESULT_LINE);
-			fprintf(stderr, " --data_validation requires --use_cuda or host memory\n");
+			fprintf(stderr, " --data_validation requires --use_cuda, --use_rocm or host memory\n");
 			exit(1);
 		}
 
